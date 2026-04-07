@@ -81,7 +81,7 @@ function updateProject(
   return changed ? next : projects;
 }
 
-function normalizeModelSelection<T extends { provider: "codex" | "claudeAgent"; model: string }>(
+function normalizeModelSelection<T extends { provider: "codex" | "claudeAgent" | "gemini"; model: string }>(
   selection: T,
 ): T {
   return {
