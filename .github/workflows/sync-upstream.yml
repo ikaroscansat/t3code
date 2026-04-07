@@ -1,0 +1,91 @@
+name: Sync with upstream t3code
+
+on:
+  schedule:
+    - cron: '0 9 * * 1'   # Every Monday at 9am UTC
+  workflow_dispatch:        # Manual trigger from GitHub Actions UI
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+          fetch-depth: 0
+
+      - name: Configure git
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+
+      - name: Add upstream remote
+        run: |
+          git remote add upstream https://github.com/pingdotgg/t3code.git || true
+          git fetch upstream
+
+      - name: Attempt merge of upstream/main into main
+        id: merge
+        run: |
+          git checkout main
+          if git merge upstream/main --no-edit; then
+            echo "merge_success=true" >> $GITHUB_OUTPUT
+          else
+            echo "merge_success=false" >> $GITHUB_OUTPUT
+            git merge --abort
+          fi
+
+      - name: Push clean merge
+        if: steps.merge.outputs.merge_success == 'true'
+        run: |
+          git push origin main
+          echo "✅ Upstream sync successful"
+
+      - name: Create conflict resolution branch
+        if: steps.merge.outputs.merge_success == 'false'
+        run: |
+          git checkout -b upstream-sync-conflict
+          git merge upstream/main --no-edit || true
+          git add -A
+          git commit -m "chore: upstream sync — conflicts need manual resolution" --allow-empty
+          git push origin upstream-sync-conflict --force
+
+      - name: Open conflict PR
+        if: steps.merge.outputs.merge_success == 'false'
+        uses: peter-evans/create-pull-request@v6
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+          branch: upstream-sync-conflict
+          base: main
+          title: "⚠️ Upstream sync conflict — manual resolution needed"
+          body: |
+            ## Upstream t3code has new changes that conflict with our provider additions.
+
+            ### What happened
+            The automated sync from `pingdotgg/t3code` main encountered merge conflicts.
+
+            ### Files most likely to need manual resolution
+            - `apps/desktop/src/providers/index.ts` — keep our provider registrations
+            - `apps/desktop/src/components/ModelSelector.tsx` — keep our provider grouping UI
+            - `.env.example` — keep all API keys (upstream + ours)
+            - `packages/agent-runner/` — adapt our providers to any new agent loop changes
+
+            ### How to resolve
+            ```bash
+            git fetch origin
+            git checkout upstream-sync-conflict
+            # open conflicted files, resolve, keeping upstream changes + our additions
+            git add .
+            git commit -m "fix: resolve upstream merge conflicts"
+            git push
+            ```
+
+            Then merge this PR into `main`, and rebase `feature/multi-provider` on `main`.
+
+            ### Upstream changes
+            View what changed: https://github.com/pingdotgg/t3code/commits/main
